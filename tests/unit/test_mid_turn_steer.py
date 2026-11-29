@@ -422,3 +422,25 @@ def test_stream_turn_reports_messages_it_could_not_take() -> None:
     # the rejection is announced before the turn's usage chunk (the last thing a turn yields)
     kinds = [c.get("type") if isinstance(c, dict) else "text" for c in out]
     assert kinds.index("agent_event") < len(kinds) - 1 or "usage" not in kinds
+
+
+@pytest.mark.asyncio
+async def test_background_child_reaches_final_model_call_as_tool_data() -> None:
+    provider = _Recording([_text("working"), _text("combined")])
+    state = PipelineState(session_id="parent")
+    waits = []
+
+    async def collect(*, wait):
+        waits.append(wait)
+        return [{"run_id": "child1", "status": "done", "answer": "research"}] if len(waits) == 1 else []
+
+    state._collect_child_results = collect
+    result = await _pipeline(provider).run("delegate", state)
+    assert waits == [True, True]
+    assert result.success and result.text == "combined"
+    call = provider.seen[1][-2]["content"][-1]
+    observation = provider.seen[1][-1]["content"][0]
+    assert call["name"] == "SubAgent" and call["input"]["run_ids"] == ["child1"]
+    assert observation["type"] == "tool_result" and observation["tool_use_id"] == call["id"]
+    assert "research" in observation["content"]
+    assert not any(event["type"] == "user.steer" for event in state.events)

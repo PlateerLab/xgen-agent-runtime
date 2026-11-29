@@ -76,7 +76,8 @@ from typing import Any, Dict, FrozenSet, List
 #: the conversation at a loop boundary — core/steer.py).
 #: v23: + ``memory.records_selected`` (4.108.0 memory records: what of the remembered went into this
 #: turn — whole, as a headline, or only counted — memory/records/assemble.py).
-EVENT_CATALOG_VERSION = 23
+#: v24: completed background child runs delivered to the parent model.
+EVENT_CATALOG_VERSION = 24
 
 
 class EventTypes(str, Enum):
@@ -246,6 +247,7 @@ class EventTypes(str, Enum):
     TOOL_REVIEW_REVIEWER_ERROR = "tool_review.reviewer_error"
 
     # ── Stage 12: Agent — RETIRED 4.71.0 (no longer emitted) ──
+    AGENT_CHILDREN_COLLECTED = "agent.children_collected"
     AGENT_ORCHESTRATE_START = "agent.orchestrate_start"
     AGENT_ORCHESTRATE_COMPLETE = "agent.orchestrate_complete"
     AGENT_DELEGATIONS_CAPPED = "agent.delegations_capped"
@@ -771,6 +773,9 @@ PAYLOADS: Dict[EventTypes, Dict[str, str]] = {
     EventTypes.TOOL_REVIEW_REVIEWER_ERROR: {
         "reviewer": "str",
         "error": "str",
+    },
+    EventTypes.AGENT_CHILDREN_COLLECTED: {
+        "run_ids": "list[str] — child runs delivered to the parent"
     },
     EventTypes.AGENT_ORCHESTRATE_START: {
         "orchestrator": "str",

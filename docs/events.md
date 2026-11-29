@@ -3,8 +3,8 @@
 <!-- AUTO-GENERATED — do not edit by hand. -->
 <!-- Regenerate: python scripts/gen_event_docs.py -->
 
-> Generated from `xgen_agent_runtime.events.catalog` on 2026-11-13.
-> Catalogue version: **23** · events: **149**
+> Generated from `xgen_agent_runtime.events.catalog` on 2026-11-30.
+> Catalogue version: **24** · events: **150**
 
 Every event name the engine emits, value == wire string. The enum
 is a *names registry*, not a rename — consumers matching raw strings
@@ -916,6 +916,14 @@ Enum member: `EventTypes.TOOL_REVIEW_REVIEWER_ERROR`
 | `error` | str |
 
 ## Stage 12 — Agent (retired 4.71.0)
+
+### `agent.children_collected`
+
+Enum member: `EventTypes.AGENT_CHILDREN_COLLECTED`
+
+| Field | Description |
+|---|---|
+| `run_ids` | list[str] — child runs delivered to the parent |
 
 ### `agent.orchestrate_start`
 

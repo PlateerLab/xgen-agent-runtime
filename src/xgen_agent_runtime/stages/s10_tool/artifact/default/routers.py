@@ -448,6 +448,21 @@ class RegistryRouter(ToolRouter):
             )
             if denial is not None:
                 return denial
+        checkpoint = getattr(context, "before_dispatch", None)
+        if checkpoint is not None:
+            # A dispatcher or an undeclared capability cannot attest that its children only read.
+            pure = bool(
+                caps.read_only
+                and not caps.destructive
+                and not caps.network_egress
+                and not callable(getattr(tool, "dispatched_calls", None))
+            )
+            try:
+                await checkpoint(tool.name, pure)
+            except Exception:
+                raise ExecutionBoundaryError("tool_checkpoint_unavailable") from None
+            if scope is not None:
+                scope.check()
         await _fire_hook("on_enter", tool.name, tool, tool_input, context)
         # Lifecycle callbacks cannot reuse an approval for changed arguments.
         if canonical_digest(tool_input) != final_digest:
