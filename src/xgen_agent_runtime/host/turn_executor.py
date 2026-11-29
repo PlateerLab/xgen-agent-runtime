@@ -596,7 +596,18 @@ class AgentTurnExecutor:
                 # Choose host tool names before the host applies its public name allowlist.
                 occupied = registry.list_names() if registry is not None else []
                 occupied.extend(tool.name for tool in _job_tools)
-                skill_context = dict(kwargs, _occupied_tool_names=tuple(occupied))
+                port_names = (
+                    {
+                        id(t.adapted_source): t.name
+                        for t in registry.list_all()
+                        if t.adapted_source is not None
+                    }
+                    if registry is not None
+                    else {}
+                )
+                skill_context = dict(
+                    kwargs, _occupied_tool_names=tuple(occupied), _port_tool_names=port_names
+                )
                 _host_skill_tools = list(host.build_host_skill_tools(**skill_context) or [])
             except Exception as _hexc:  # noqa: BLE001
                 logger.warning("agents/geny: 호스트 스킬 도구 실패 (스킵): %s", _hexc)
