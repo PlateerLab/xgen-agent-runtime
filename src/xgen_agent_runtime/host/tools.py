@@ -251,7 +251,7 @@ def _wrap_langchain(lc_tool: Any, result_sink: Optional[Dict[str, str]], taken: 
         return ToolResult(content=text)
 
     # 종류 표지 — 연결된 노드의 도구(MCP 노드 포함). 기기 도구와 이름 접두가 겹칠 수 있다.
-    return with_origin(
+    adapted = with_origin(
         build_tool(
             name=name,
             description=description,
@@ -261,6 +261,8 @@ def _wrap_langchain(lc_tool: Any, result_sink: Optional[Dict[str, str]], taken: 
         ),
         "adapted",
     )
+    adapted.adapted_source = lc_tool
+    return adapted
 
 
 def _wrap_callable_dict(

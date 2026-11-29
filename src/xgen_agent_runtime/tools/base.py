@@ -380,6 +380,8 @@ class Tool(ABC):
 
     # ── Required contract ─────────────────────────────────────────
 
+    adapted_source: Optional[Any] = None  # In-process identity for resolving an adapted port tool.
+
     @property
     @abstractmethod
     def name(self) -> str:
