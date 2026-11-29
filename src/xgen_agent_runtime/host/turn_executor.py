@@ -593,7 +593,11 @@ class AgentTurnExecutor:
             # 여기서 이름으로만 한다(TURN_ONE_TOOLS).
             _host_skill_tools: list = []
             try:
-                _host_skill_tools = list(host.build_host_skill_tools(**kwargs) or [])
+                # Choose host tool names before the host applies its public name allowlist.
+                occupied = registry.list_names() if registry is not None else []
+                occupied.extend(tool.name for tool in _job_tools)
+                skill_context = dict(kwargs, _occupied_tool_names=tuple(occupied))
+                _host_skill_tools = list(host.build_host_skill_tools(**skill_context) or [])
             except Exception as _hexc:  # noqa: BLE001
                 logger.warning("agents/geny: 호스트 스킬 도구 실패 (스킵): %s", _hexc)
             # 실행 환경 안내 — 도구가 어디서 도는지 host 가 설명한다(러너 sandbox).
@@ -692,7 +696,10 @@ class AgentTurnExecutor:
                         if registry.get(_jt.name) is None:
                             # 게이트웨이만 첫 턴에 선다 — 멤버는 그 문 뒤다
                             # (JobGuide→Job*, AppGuide→App*).
-                            registry.register(_jt, core=_turn_one(_jt.name))
+                            is_dispatcher = getattr(_jt, "is_child_dispatcher", False) is True
+                            registry.register(_jt, core=is_dispatcher or _turn_one(_jt.name))
+                            if is_dispatcher:
+                                state._child_result_tool_name = _jt.name
                     if bt_summary["tools"]:
                         # 영속 workspace (Drive형 동기화의 전제): workflow(에이전트)
                         # 축의 안정 디렉터리 — 턴을 가로질러 파일이 살아남는다.

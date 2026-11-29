@@ -3137,7 +3137,7 @@ class Pipeline:
         call = {
             "type": "tool_use",
             "id": call_id,
-            "name": "SubAgent",
+            "name": state._child_result_tool_name,
             "input": {"operation": "results", "run_ids": ids},
         }
         if state.messages and state.messages[-1]["role"] == "assistant":

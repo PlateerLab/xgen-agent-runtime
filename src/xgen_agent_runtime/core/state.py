@@ -347,6 +347,7 @@ class PipelineState:
 
     # Optional host callback. Returns newly collected Sub-Agent results at a safe
     # loop boundary. Bound by the executor, never serialized as conversation data.
+    _child_result_tool_name: str = field(default="SubAgent", repr=False)
     _collect_child_results: Optional[Any] = field(default=None, repr=False)
 
     def begin_turn(self) -> None:
