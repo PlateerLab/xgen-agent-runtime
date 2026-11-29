@@ -345,6 +345,10 @@ class PipelineState:
     # ``begin_turn``.
     _steer_inbox: Optional[Any] = field(default=None, repr=False)
 
+    # Optional host callback. Returns newly collected Sub-Agent results at a safe
+    # loop boundary. Bound by the executor, never serialized as conversation data.
+    _collect_child_results: Optional[Any] = field(default=None, repr=False)
+
     def begin_turn(self) -> None:
         """Reset every per-turn field for a new conversational turn.
 

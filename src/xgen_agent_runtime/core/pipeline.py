@@ -3121,6 +3121,54 @@ class Pipeline:
             )
             inbox.resolve(msg, True)
 
+    async def _collect_children(self, state: PipelineState, has_loop_stage: bool) -> None:
+        collect = state._collect_child_results
+        if not callable(collect) or state.single_turn or not has_loop_stage:
+            return
+        if state.loop_decision not in ("complete", "continue"):
+            return
+        rows = await collect(wait=state.loop_decision == "complete")
+        if not rows:
+            return
+        # Fetching background results is a tool observation. Preserve its provenance
+        # across provider adapters and never turn a child's output into a user steer.
+        ids = [row["run_id"] for row in rows]
+        call_id = "call_" + uuid.uuid4().hex[:24]
+        call = {
+            "type": "tool_use",
+            "id": call_id,
+            "name": "SubAgent",
+            "input": {"operation": "results", "run_ids": ids},
+        }
+        if state.messages and state.messages[-1]["role"] == "assistant":
+            content = state.messages[-1]["content"]
+            blocks = (
+                content
+                if isinstance(content, list)
+                else [{"type": "text", "text": content}]
+                if content
+                else []
+            )
+            state.messages[-1] = {**state.messages[-1], "content": [*blocks, call]}
+        else:
+            state.messages.append({"role": "assistant", "content": [call]})
+        state.messages.append(
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": call_id,
+                        "content": json.dumps(rows, ensure_ascii=False),
+                    }
+                ],
+            }
+        )
+        state.add_event("agent.children_collected", {"run_ids": ids})
+        state.loop_decision = "continue"
+        state.completion_signal = None
+        state.completion_detail = None
+
     async def _run_phases(self, input: Any, state: PipelineState) -> None:
         """Execute all three pipeline phases (single source of truth).
 
@@ -3177,6 +3225,7 @@ class Pipeline:
             # Mid-turn steering: user messages that arrived during this pass
             # join the conversation before the next model call — and a turn
             # about to complete keeps going to answer them.
+            await self._collect_children(state, has_loop_stage)
             self._take_steer(state, has_loop_stage)
 
             # One full loop-body pass finished — fire the lifecycle

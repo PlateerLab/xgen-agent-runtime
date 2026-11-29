@@ -496,6 +496,7 @@ class AgentTurnExecutor:
             # text/rag 를 따로 잘라야 한다 (사용자 텍스트 최후 보존 원칙).
 
             state = PipelineState(session_id=interaction_id)
+            state._collect_child_results = getattr(host, "collect_child_results", None)
             if _turn_notes:
                 state.shared[SharedKeys.TURN_NOTES] = _turn_notes
             if _retire_device_calls:

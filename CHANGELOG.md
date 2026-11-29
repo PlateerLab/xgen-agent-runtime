@@ -4,6 +4,10 @@ All notable changes to `xgen-agent-runtime` are recorded here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [4.111.0] - 2026-11-29
+
+- Hosts can expose SubAgent at turn start and deliver finished background children as tool results at a loop boundary. Hosts without a collector keep their existing turn lifecycle.
+
 ## [4.110.2] - 2026-11-24
 
 - Use indexed archive lookup and execution counts when the memory provider supports them.
