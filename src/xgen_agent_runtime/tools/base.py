@@ -236,6 +236,8 @@ class ToolContext:
     approval_timeout_s: float = 120.0
     cancellation_scope: Optional[Any] = None
     run_budget: Optional[Any] = None
+    # Await durable host bookkeeping before an approved tool can produce a side effect.
+    before_dispatch: Optional[Callable[[str, bool], Awaitable[None]]] = None
     result_filter_required: bool = False
     enforce_external_results: bool = False
     redact_tool_events: bool = False

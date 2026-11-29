@@ -387,3 +387,17 @@ class TestDuckTypedTools:
         assert not result.is_error
         # Sync hook fired once
         assert trace == ["sync-on_exit"]
+
+
+@pytest.mark.asyncio
+async def test_required_child_checkpoint_failure_prevents_execution():
+    trace = []
+    ctx = _ctx()
+
+    async def checkpoint(name, pure):
+        assert name == "write-item" and not pure
+        raise OSError("checkpoint unavailable")
+
+    ctx.before_dispatch = checkpoint
+    result = await _router_with(_InstrumentedTool("write-item", trace)).route("write-item", {}, ctx)
+    assert result.is_error and trace == []
