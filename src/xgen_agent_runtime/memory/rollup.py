@@ -143,7 +143,11 @@ def render_evergreen(data: Dict[str, Any]) -> str:
 #: the things a digest must carry forward — verbatim where wording matters.
 PRESERVE_CLAUSE = (
     "ALWAYS PRESERVE (never drop; keep verbatim where exact wording matters):\n"
-    "- concrete facts, figures, identifiers, file paths (except paths on the user's own\n"
+    "- confirmed facts and figures. For changing external values (prices, weather, availability), "
+    "only retain a verified historical observation with its source and as-of time if relevant. "
+    "If a lookup failed or snippets disagree, preserve the unresolved lookup in Open Threads "
+    "when needed; omit the unverified number from facts and summaries, including prior digests.\n"
+    "- identifiers, file paths (except paths on the user's own\n"
     "  device from folders connected to one conversation: they stop being reachable when the\n"
     "  folder is disconnected, so keep the work, not the device path)\n"
     "- decisions made and their rationale\n"

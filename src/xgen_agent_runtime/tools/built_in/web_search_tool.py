@@ -132,7 +132,9 @@ class WebSearchTool(Tool):
         # (execute 는 여전히 받는다; 백엔드는 호스트가 extras/env 로 고른다).
         return (
             "Search the web; returns ranked results (title, URL, snippet). "
-            "Pair with WebFetch to read a result."
+            "For current or conflicting figures, use WebFetch or a structured primary source "
+            "to verify the entity, value and as-of time. If verification fails, report that "
+            "the current value could not be confirmed."
         )
 
     @property
