@@ -102,6 +102,67 @@ def test_rejects_unknown_nested_and_bad_inputs() -> None:
     assert _run(reg, {"tool": "shop_search", "inputs": ["q"]}).is_error
 
 
+class _NoArgs(Tool):
+    """A tool that takes no arguments (like a saved DB query) — extra keys pass schema validation."""
+
+    def __init__(self, name: str) -> None:
+        self._name = name
+        self.calls = 0
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    @property
+    def description(self) -> str:
+        return "saved query"
+
+    @property
+    def input_schema(self) -> Dict[str, Any]:
+        return {"type": "object", "properties": {}}
+
+    async def execute(self, input: Dict[str, Any], context: ToolContext) -> ToolResult:
+        self.calls += 1
+        return ToolResult(content=f"rows of {self._name}")
+
+
+def _reg_many(*tools: Tool) -> ToolRegistry:
+    reg = ToolRegistry()
+    for t in tools:
+        reg.register(t, core=False)
+    reg.register(ToolBatchTool(), core=True)
+    return reg
+
+
+def test_inputs_naming_other_tools_are_refused_without_running_anything() -> None:
+    # 2026-12-01 jeju-geny: {"tool": A, "inputs": [{"tool": A}, {"tool": B}, {"tool": C}]} ran A three times.
+    a, b, c = _NoArgs("db_query_tool_4"), _NoArgs("db_query_tool_5"), _NoArgs("db_query_tool_6")
+    reg = _reg_many(a, b, c)
+    items = [{"tool": a.name}, {"tool": b.name}, {"tool_name": c.name}]
+    res = _run(reg, {"tool": a.name, "inputs": items})
+    assert res.is_error
+    assert "input 1 names another tool ('db_query_tool_5')" in res.content
+    assert "one normal tool call per tool in the same reply" in res.content
+    assert (a.calls, b.calls, c.calls) == (0, 0, 0)
+    # the same mistake with ToolBatch itself in 'tool' says how to do it instead
+    nested = _run(reg, {"tool": "ToolBatch", "inputs": items})
+    assert nested.is_error and "one normal tool call per tool in the same reply" in nested.content
+
+
+def test_a_tool_key_the_target_really_takes_or_its_own_name_is_not_refused() -> None:
+    class _Router(_NoArgs):
+        @property
+        def input_schema(self) -> Dict[str, Any]:
+            return {"type": "object", "properties": {"tool": {"type": "string"}}}
+
+    router, other = _Router("mcp_router"), _NoArgs("other_tool")
+    reg = _reg_many(router, other)
+    ok = _run(reg, {"tool": "mcp_router", "inputs": [{"tool": "other_tool"}, {"tool": "x"}]})
+    assert not ok.is_error and router.calls == 2
+    same = _run(reg, {"tool": "other_tool", "inputs": [{"tool": "other_tool"}, {"tool": "not_registered"}]})
+    assert not same.is_error and other.calls == 2
+
+
 def test_caps_item_count() -> None:
     res = _run(_reg(_Search()), {"tool": "shop_search", "inputs": [{"query": str(i)} for i in range(MAX_ITEMS + 5)]})
     assert json.loads(res.content)["calls"] == MAX_ITEMS
