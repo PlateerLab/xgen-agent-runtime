@@ -4,6 +4,10 @@ All notable changes to `xgen-agent-runtime` are recorded here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [4.111.2] - 2026-12-01
+
+- Guide agents to verify time-sensitive search figures against a dated source. Keep unresolved lookups and transient external values out of durable facts.
+
 ## [4.111.1] - 2026-11-29
 
 - Hosts can choose an available name for their child dispatcher before checking tool permissions. Background results carry the name of the registered dispatcher, including when a canvas already supplies a tool named SubAgent.
