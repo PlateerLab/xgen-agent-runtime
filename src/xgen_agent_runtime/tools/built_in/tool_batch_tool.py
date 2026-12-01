@@ -22,6 +22,10 @@
 * ``concurrency_safe`` 인 도구만 병렬로, 나머지는 순서대로 실행한다.
 * 결과는 항목별로 압축해 한 번에 돌려준다(항목당·전체 글자 상한).
 * ToolBatch 안에서 ToolBatch 는 부를 수 없다.
+* 입력 항목이 다른 도구 이름을 들고 있으면(``{"tool": "다른_도구"}``) 거절한다 — 서로 다른 도구를
+  한 번에 부르려는 뜻인데, 그대로 돌리면 모든 항목이 ``tool`` 의 도구로 실행되고 그 이름은 버려져
+  같은 결과가 여러 번 나온다(2026-12-01 jeju-geny: DB 도구 셋을 이렇게 불러 일일속보만 3번 받음).
+  서로 다른 도구는 한 답에서 따로 부르라고 알려 준다.
 """
 
 from __future__ import annotations
@@ -45,6 +49,39 @@ MAX_CONCURRENCY = 16
 #: ToolResultRead pointer). Each item used to be cut to 2,000 chars whatever the room, and a batch of
 #: Reads then counted as having read files the model saw 2,000 chars of (2026-10-23 audit).
 PER_ITEM_CHARS = 1_000_000
+
+#: Keys a model uses when it means "this item is for that tool".
+_TOOL_KEYS = ("tool", "tool_name")
+_SEPARATE_CALLS = (
+    "To call different tools, make one normal tool call per tool in the same reply; "
+    "use ToolBatch only to run the same tool with different arguments."
+)
+
+
+def _item_naming_another_tool(
+    inputs: List[Dict[str, Any]], tool_name: str, target: Tool, registry: Any
+) -> Tuple[int, str] | None:
+    """The first input that names a different tool than the one the batch runs, as (index, name).
+    A key the target tool really takes (its schema lists it) is an argument, not a tool name."""
+    try:
+        props = (target.input_schema or {}).get("properties") or {}
+    except Exception:  # noqa: BLE001
+        props = {}
+    for i, item in enumerate(inputs):
+        for key in _TOOL_KEYS:
+            if key in props:
+                continue
+            value = item.get(key)
+            if not isinstance(value, str):
+                continue
+            other = value.strip()
+            if (
+                other
+                and other != tool_name
+                and (other == TOOL_BATCH_NAME or registry.get(other) is not None)
+            ):
+                return i, other
+    return None
 
 
 def _text_of(result: ToolResult) -> str:
@@ -127,7 +164,9 @@ class ToolBatchTool(Tool):
             "(e.g. search each product, fetch each URL, look up each ID) instead of calling "
             "the tool once per item. Works for any tool you can call, including tools found "
             "via ToolSearch and tools you created. Inputs are validated exactly like normal "
-            f"calls. Up to {MAX_ITEMS} inputs; results are returned in input order."
+            f"calls. Up to {MAX_ITEMS} inputs; results are returned in input order. "
+            "Not for different tools: to call several different tools, make one normal tool "
+            "call per tool in the same reply."
         )
 
     @property
@@ -137,14 +176,14 @@ class ToolBatchTool(Tool):
             "properties": {
                 "tool": {
                     "type": "string",
-                    "description": "Name of the tool to run for every input.",
+                    "description": "Name of the ONE tool to run for every input.",
                 },
                 "inputs": {
                     "type": "array",
                     "minItems": 1,
                     "maxItems": MAX_ITEMS,
                     "items": {"type": "object"},
-                    "description": "One argument object per call, same shape as calling the tool directly.",
+                    "description": "One argument object per call, same shape as calling the tool directly (only that tool's arguments, no tool name).",
                 },
                 "max_concurrency": {
                     "type": "integer",
@@ -196,7 +235,11 @@ class ToolBatchTool(Tool):
         inputs = (input or {}).get("inputs") or []
         if tool_name == TOOL_BATCH_NAME:
             return ToolResult(
-                content="ERROR invalid_input: ToolBatch cannot run ToolBatch.", is_error=True
+                content=(
+                    "ERROR invalid_input: ToolBatch cannot run ToolBatch. Put the name of the ONE "
+                    "tool to run in 'tool' and only its arguments in each input. " + _SEPARATE_CALLS
+                ),
+                is_error=True,
             )
         registry = getattr(context, "tool_registry", None)
         if registry is None:
@@ -224,6 +267,17 @@ class ToolBatchTool(Tool):
                 is_error=True,
             )
         inputs = inputs[:MAX_ITEMS]
+        naming = _item_naming_another_tool(inputs, tool_name, target, registry)
+        if naming is not None:
+            i, other = naming
+            return ToolResult(
+                content=(
+                    f"ERROR invalid_input: ToolBatch runs ONE tool ('{tool_name}') for every input, "
+                    f"but input {i} names another tool ('{other}'); it would run '{tool_name}' again "
+                    "and ignore that name. Nothing was run. " + _SEPARATE_CALLS
+                ),
+                is_error=True,
+            )
 
         allowed = getattr(context, "tool_allowed", None)
         if callable(allowed) and not allowed(tool_name):
