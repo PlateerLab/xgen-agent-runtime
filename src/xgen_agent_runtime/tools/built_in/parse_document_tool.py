@@ -10,8 +10,10 @@ xgen-doc2chunk 의 ``DocumentProcessor.extract_text`` 를 부른다(청크로 �
 
 - 본문 글, 페이지·슬라이드·시트 구분 표식(``[Page Number: N]`` · ``[Slide Number: N]`` · ``[Sheet: …]``)
 - 표는 글로 옮긴 모양(HTML ``<table>`` 이나 마크다운), 차트는 ``[chart]…[/chart]`` 글
-- 이미지는 ``[Image]`` 자리표시. 호스트가 그림 읽기 함수(``ToolContext.extras["image_reader"]``)를 주면
-  그 자리에 그림에서 읽은 글과 설명이 들어간다(4.104.0, XGEN 은 파일 저장소 그림 처리와 같은 VLM · 같은 결과)
+- 이미지: 이 턴의 모델이 그림을 보면(``MODEL_VISION_KEY``, Read 와 같은 판단) 그림 자리는 ``[Image #n]`` 이고
+  그림은 결과에 **그림 그대로** 붙는다 — 모델이 직접 본다(4.112.0). 못 보는 모델이면 호스트의 그림 읽기
+  함수(``ToolContext.extras["image_reader"]``)가 그 자리에 그림에서 읽은 글과 설명을 넣는다(4.104.0, XGEN 은
+  파일 저장소 그림 처리와 같은 VLM · 같은 결과). 둘 다 아니면 ``[Image]`` 자리표시
 - 문서 메타데이터(제목·작성자·날짜 등, 있으면)
 
 **원본의 전체 구조가 아니다** — 글꼴·서식·위치·레이아웃·병합 규칙·도형·주석 등은 담지 않는다.
@@ -25,6 +27,7 @@ xgen-doc2chunk 의 ``DocumentProcessor.extract_text`` 를 부른다(청크로 �
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import os
 import re
@@ -33,7 +36,9 @@ import threading
 from pathlib import PurePosixPath
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from xgen_agent_runtime.core.images import bound_image
 from xgen_agent_runtime.tools.base import Tool, ToolCapabilities, ToolContext, ToolResult
+from xgen_agent_runtime.tools.built_in.read_tool import MODEL_VISION_KEY
 
 #: 한 번에 돌려주는 글자 수. 넘으면 offset 으로 다음 부분을 읽게 한다.
 DEFAULT_LIMIT = 40_000
@@ -50,6 +55,10 @@ MAX_IMAGES = 30
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
 #: 동시에 부르는 그림 읽기 수.
 _READ_CONCURRENCY = 4
+#: 그림을 보는 모델에게 한 번의 결과로 붙이는 그림 수. 넘은 그림은 더 작은 부분을 읽으면 붙는다.
+MAX_SHOWN_IMAGES = 16
+#: 붙이는 그림의 긴 변 상한(Read 와 같다).
+_IMAGE_MAX_EDGE = 1568
 
 #: 문서 형식이 아닌데 이 도구로 오면 Read 가 낫다고 알려 줄 확장자.
 _PLAIN_TEXT = frozenset({"txt", "md", "markdown", "log"})
@@ -154,6 +163,79 @@ async def _read_images(
     return _IMAGE_PATH.sub(place, text)
 
 
+def _number_images(text: str, images: Dict[str, bytes]) -> Tuple[str, List[Tuple[int, bytes]]]:
+    """그림을 보는 모델용: 그림 표식을 ``[Image #n]`` 으로 바꾸고 ``[(n, 바이트)]`` 를 돌려준다.
+
+    같은 그림(같은 바이트)은 같은 번호다. 번호는 문서에 처음 나온 순서다. 바이트가 없는 표식(상한을
+    넘어 읽지 않은 그림)은 ``[Image]`` 로 둔다.
+    """
+    numbers: Dict[str, int] = {}
+    shown: List[Tuple[int, bytes]] = []
+
+    def place(match: "re.Match[str]") -> str:
+        data = images.get(match.group(1))
+        if data is None:
+            return "[Image]"
+        digest = hashlib.sha256(data).hexdigest()
+        if digest not in numbers:
+            numbers[digest] = len(numbers) + 1
+            shown.append((numbers[digest], data))
+        return f"[Image #{numbers[digest]}]"
+
+    return _IMAGE_PATH.sub(place, text), shown
+
+
+def _attach_images(page: str, shown: List[Tuple[int, bytes]]) -> Any:
+    """이 부분(``page``)에 나온 그림을 결과에 그림 블록으로 붙인다. 붙일 그림이 없으면 글 그대로.
+
+    한 번에 ``MAX_SHOWN_IMAGES`` 장까지. 넘은 그림과 풀지 못한 그림은 번호를 글로 알린다.
+    """
+    blocks: List[Dict[str, Any]] = []
+    over: List[int] = []
+    broken: List[int] = []
+    for number, data in shown:
+        marker = f"[Image #{number}]"
+        if marker not in page:
+            continue
+        if len(blocks) // 2 >= MAX_SHOWN_IMAGES:
+            over.append(number)
+            continue
+        try:
+            sent, mime = bound_image(data, max_edge=_IMAGE_MAX_EDGE)
+        except ValueError:
+            broken.append(number)
+            continue
+        blocks.append({"type": "text", "text": marker})
+        blocks.append(
+            {
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": mime,
+                    "data": base64.b64encode(sent).decode("ascii"),
+                },
+            }
+        )
+    notes: List[str] = []
+    if blocks:
+        notes.append(
+            "[The document's images in this part are attached below, each labelled as in the text.]"
+        )
+    if over:
+        listed = ", ".join(f"#{n}" for n in over)
+        notes.append(
+            f"[Images {listed} are in this part but not attached (at most {MAX_SHOWN_IMAGES} per call): "
+            "call ParseDocument again with a smaller limit to see them.]"
+        )
+    if broken:
+        listed = ", ".join(f"#{n}" for n in broken)
+        notes.append(f"[Images {listed} could not be decoded.]")
+    if not notes:
+        return page
+    text = page + "\n" + "\n".join(notes)
+    return [{"type": "text", "text": text}, *blocks] if blocks else text
+
+
 class ParseDocumentTool(Tool):
     """문서 파일의 글과 단순 요소를 뽑는다 — 편집·재구성용이 아니다."""
 
@@ -167,10 +249,11 @@ class ParseDocumentTool(Tool):
             "Extract the TEXT of a document file — PDF, Word (docx/doc), PowerPoint (pptx/ppt), "
             "Excel (xlsx/xls), HWP/HWPX, RTF, CSV/TSV, HTML and similar. Returns text-centric "
             "content only: the body text with page/slide/sheet markers, tables rendered as text "
-            "(HTML or markdown), chart data as text, [Image] placeholders (or, when the server can read "
-            "images, each image's text and description) and document metadata. "
-            "It is NOT the full document structure: fonts, formatting, positions, layout, shapes "
-            "and images are not returned, so the result cannot be used to rebuild or edit the file. "
+            "(HTML or markdown), chart data as text, the document's images (attached as images labelled "
+            "[Image #n] when your model can see images; otherwise each image's text and description "
+            "when the server can read images, or [Image] placeholders) and document metadata. "
+            "It is NOT the full document structure: fonts, formatting, positions, layout and shapes "
+            "are not returned, so the result cannot be used to rebuild or edit the file. "
             "Long results come in parts: pass offset to continue. For plain text or code files use Read."
         )
 
@@ -225,12 +308,20 @@ class ParseDocumentTool(Tool):
             return ToolResult(
                 content=f"{name} has no file extension, so its format is unknown.", is_error=True
             )
-        reader = (context.extras or {}).get("image_reader") if context is not None else None
+        # 그림을 보는 모델은 문서 속 그림도 직접 본다 — 그림 읽기 모델(VLM)로 글로 바꾸지 않는다.
+        vision = (
+            bool((context.metadata or {}).get(MODEL_VISION_KEY)) if context is not None else False
+        )
+        reader = (
+            (context.extras or {}).get("image_reader")
+            if context is not None and not vision
+            else None
+        )
         reader = reader if callable(reader) else None
         try:
             async with fs.materialize(raw) as local:
                 text, images = await asyncio.to_thread(
-                    _extract_with_images, str(local), extension, reader is not None
+                    _extract_with_images, str(local), extension, vision or reader is not None
                 )
         except FileNotFoundError:
             return ToolResult(content=f"File not found: {resolved}", is_error=True)
@@ -246,11 +337,15 @@ class ParseDocumentTool(Tool):
             return ToolResult(
                 content=f"Could not parse {name}: {type(exc).__name__}: {exc}", is_error=True
             )
-        if reader is not None and images:
+        shown: List[Tuple[int, bytes]] = []
+        if vision and images:
+            text, shown = _number_images(text or "", images)
+        elif reader is not None and images:
             text = await _read_images(text or "", images, reader)
         text = _IMAGE_TAG.sub("[Image]", text or "")
+        page = _page(name, text, offset, limit, extension)
         return ToolResult(
-            content=_page(name, text, offset, limit, extension),
+            content=_attach_images(page, shown) if shown else page,
             metadata={
                 "file": resolved,
                 "chars": len(text),
@@ -273,7 +368,7 @@ def _page(name: str, text: str, offset: int, limit: int, extension: str) -> str:
     total = len(text)
     head = (
         f"[ParseDocument: {name} — text-centric extraction (text, page/slide/sheet markers, tables as "
-        f"text, [Image] placeholders); not the full document structure or formatting]"
+        f"text, image markers); not the full document structure or formatting]"
     )
     if not text.strip():
         return (
