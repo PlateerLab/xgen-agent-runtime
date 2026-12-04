@@ -109,3 +109,70 @@ def test_without_an_image_reader_images_stay_placeholders(monkeypatch, tmp_path)
     _fake_document(monkeypatch, tmp_path, [b"chart"])
     out = _run(tmp_path, {})
     assert "[Image]" in out.content and "받아 적은" not in out.content
+
+
+# ── 그림을 보는 모델은 문서 속 그림도 직접 본다 (4.112.0) ────────────────────
+#
+# 2026-12-04 dev: 그림을 보는 Claude Code 모델(XGEN Gateway)로 PPT 를 읽어도 그 속 그림은 그림 읽기
+# 모델(VLM)로 글로 바뀌어 왔다 — VLM 이 잘못 설정돼 있으면 모델은 그림을 전혀 몰랐다. 모델이 그림을
+# 보면 Read 처럼 그림을 그대로 붙이고, VLM 은 부르지 않는다.
+
+
+def _png(color):
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (8, 8), color).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def _run_vision(tmp_path, extras, limit=None):
+    import asyncio
+
+    from xgen_agent_runtime.tools.base import ToolContext
+    from xgen_agent_runtime.tools.built_in.parse_document_tool import ParseDocumentTool
+    from xgen_agent_runtime.tools.built_in.read_tool import MODEL_VISION_KEY
+    from xgen_agent_runtime.tools.fs import LocalFS
+
+    ctx = ToolContext(session_id="s", working_dir=str(tmp_path), fs=LocalFS(str(tmp_path), [str(tmp_path)]),
+                      extras=extras)
+    ctx.metadata[MODEL_VISION_KEY] = True
+    tool_input = {"file_path": "doc.pdf", **({"limit": limit} if limit else {})}
+    return asyncio.run(ParseDocumentTool().execute(tool_input, ctx))
+
+
+def test_a_vision_model_gets_the_document_images_and_the_reader_is_not_called(monkeypatch, tmp_path):
+    red, blue = _png("red"), _png("blue")
+    _fake_document(monkeypatch, tmp_path, [red, blue, red])
+    calls = []
+
+    out = _run_vision(tmp_path, {"image_reader": lambda data, name: calls.append(data) or "읽은 글"})
+    assert not out.is_error, out.content
+    assert calls == []  # 그림 읽기 모델을 부르지 않는다
+    text, *rest = out.content
+    assert text["type"] == "text"
+    assert text["text"].count("[Image #1]") == 2 and "[Image #2]" in text["text"]  # 같은 그림은 같은 번호
+    assert "/img" not in text["text"] and "읽은 글" not in text["text"]
+    assert [b["type"] for b in rest] == ["text", "image", "text", "image"]  # 같은 그림은 한 번만 붙는다
+    assert [rest[0]["text"], rest[2]["text"]] == ["[Image #1]", "[Image #2]"]
+    assert rest[1]["source"]["type"] == "base64" and rest[1]["source"]["media_type"] == "image/png"
+
+
+def test_a_vision_model_gets_at_most_the_shown_limit_per_call(monkeypatch, tmp_path):
+    from xgen_agent_runtime.tools.built_in import parse_document_tool as m
+
+    monkeypatch.setattr(m, "MAX_SHOWN_IMAGES", 2)
+    _fake_document(monkeypatch, tmp_path, [_png("red"), _png("blue"), _png("green")])
+    out = _run_vision(tmp_path, {})
+    text, *rest = out.content
+    assert [b["text"] for b in rest if b["type"] == "text"] == ["[Image #1]", "[Image #2]"]
+    assert "Images #3 are in this part but not attached" in text["text"]
+
+
+def test_a_vision_model_is_told_about_an_image_that_cannot_be_decoded(monkeypatch, tmp_path):
+    _fake_document(monkeypatch, tmp_path, [b"not an image"])
+    out = _run_vision(tmp_path, {})
+    assert isinstance(out.content, str)
+    assert "[Image #1]" in out.content and "Images #1 could not be decoded" in out.content

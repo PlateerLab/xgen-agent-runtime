@@ -4,6 +4,19 @@ All notable changes to `xgen-agent-runtime` are recorded here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [4.112.0] - 2026-12-04
+
+### Changed: 그림을 보는 모델은 문서 속 그림도 직접 본다 (ParseDocument)
+
+ParseDocument 는 모델이 그림을 볼 수 있어도 문서(PPT · PDF · Word …) 속 그림을 늘 호스트의 그림 읽기 모델(VLM)로 글로
+바꿔 넣었다. 2026-12-04 dev: XGEN Gateway 의 Claude Code 모델로 PPT 를 읽자 VLM 이 잘못 설정돼 있어 그림 자리가 `[Image]`
+로만 왔고, 모델은 그림을 PPT 에서 꺼내 Read 로 다시 여는 우회를 했다(같은 턴 도구 호출 4회 더).
+
+- 이 턴의 모델이 그림을 보면(`MODEL_VISION_KEY`, Read 와 같은 판단) 그림 자리는 `[Image #n]` 이고 그림은 결과에 그림
+  블록으로 붙는다. 같은 그림은 한 번, 번호는 문서에 처음 나온 순서. 그림 읽기 함수(`extras["image_reader"]`)는 부르지 않는다.
+- 한 번에 16장(`MAX_SHOWN_IMAGES`)까지, 긴 변 1568px(Read 와 같다). 넘은 그림과 풀지 못한 그림은 번호를 글로 알린다.
+- 그림을 못 보는 모델은 예전 그대로 그림 읽기 함수의 글, 그것도 없으면 `[Image]`.
+
 ## [4.111.3] - 2026-12-01
 
 - ToolBatch refuses a batch whose inputs name a different tool (`{"tool": "A", "inputs": [{"tool": "A"}, {"tool": "B"}]}`) instead of running `A` once per item and dropping the other names. The error, the nested-ToolBatch error and the tool description tell the model to call different tools as separate calls in the same reply. A `tool` key the target tool really takes is still passed through.
